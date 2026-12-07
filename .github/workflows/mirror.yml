@@ -1,0 +1,62 @@
+name: Mirror from Netlify
+
+on: workflow_dispatch
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download every file of the live site
+        shell: python
+        run: |
+          import os, re, urllib.parse, urllib.request
+          BASE = "https://yes-girl.netlify.app"
+          EXT = r"(?:png|jpe?g|webp|gif|svg|ico|mp4|webm|mov|mp3|wav|woff2?|ttf|otf|css|js|json|webmanifest|txt|xml|pdf)"
+          PAT = re.compile(r"""["'`(]\s*(/?[A-Za-z0-9_\-./% ]+?\.""" + EXT + r""")(?=["'`)\s?#])""", re.I)
+          seen, queue, missing = set(), ["index.html"], []
+          while queue:
+              path = queue.pop()
+              if path in seen:
+                  continue
+              seen.add(path)
+              url = BASE + "/" + urllib.parse.quote(path)
+              try:
+                  data = urllib.request.urlopen(url, timeout=60).read()
+              except Exception as e:
+                  missing.append(f"{path}: {e}")
+                  continue
+              if os.path.dirname(path):
+                  os.makedirs(os.path.dirname(path), exist_ok=True)
+              with open(path, "wb") as f:
+                  f.write(data)
+              if path.endswith((".html", ".js", ".css", ".json", ".webmanifest")):
+                  text = data.decode("utf-8", "ignore")
+                  for m in PAT.findall(text):
+                      if m.startswith(("http", "//")):
+                          continue
+                      p = m.lstrip("/") if m.startswith("/") else os.path.normpath(os.path.join(os.path.dirname(path), m))
+                      p = urllib.parse.unquote(p)
+                      if p and not p.startswith("..") and p not in seen:
+                          queue.append(p)
+          print(len(seen) - len(missing), "files downloaded")
+          print("not found:")
+          print("\n".join(missing))
+
+      - name: Settings for GitHub Pages
+        run: |
+          echo "yes-girl.nl" > CNAME
+          touch .nojekyll
+          cp index.html 404.html
+
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Mirror of yes-girl.netlify.app" || echo "nothing to commit"
+          git push
